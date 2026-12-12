@@ -6,7 +6,8 @@
  *   Below 135 MHz an Si5351 makes both signals: CLK1 = test signal, CLK0 = test signal + 150 kHz.
  *   From 135 MHz up two HMC830-type synthesizers do the same job (24 MHz reference). Rev.C: ADF4351 type.
  *   One receiver; switches pick what it listens to. Its 150 kHz output goes to ADC1 channel 6 (PA6),
- *   sampled at 1.5 MHz, so one cycle is exactly 10 samples. (Rev.C: 750 kHz and 5 samples.)
+ *   sampled at 1.5 MHz, so one cycle is exactly 10 samples. (Rev.C: 750 kHz and 5 samples, each
+ *   conversion started by timer 3, because no free-running ADC rate at 96 MHz gives 750 kHz.)
  *
  *   Si5351 I2C        SCL PB8, SDA PB9
  *   Synth 1 (signal)  SEN PE2, SCK PE4, SDI PE3
@@ -34,6 +35,15 @@
 #define DMA_CNDTR1 REG(0x4002000C)
 #define DMA_CPAR1  REG(0x40020010)
 #define DMA_CMAR1  REG(0x40020014)
+#ifdef DT_FV2_REVC
+#define RCC_APB1RSTR REG(0x40021010)
+#define RCC_APB1ENR REG(0x4002101C)
+#define TIM3_CR1   REG(0x40000400)   /* GigaDevice: TIMER2 */
+#define TIM3_CR2   REG(0x40000404)
+#define TIM3_EGR   REG(0x40000414)
+#define TIM3_PSC   REG(0x40000428)
+#define TIM3_ARR   REG(0x4000042C)
+#endif
 
 #define XTAL     24000000u
 #define IF_HZ    150000u
@@ -339,8 +349,22 @@ static int adc_start(void) {
   for (int i = 0; i < 200000 && (ADC1_CR2 & (1u << 2)); i++) {}
   ADC1_SMPR2 = 0;                                    /* shortest sample time: 14 clocks per sample */
   ADC1_SQR1 = 0; ADC1_SQR3 = 6;
+#ifdef DT_FV2_REVC
+  /* Timer 3 starts each conversion: 96 MHz / 128 = 750 kHz. A conversion takes 14 of the 16 ADC
+     clocks (12 MHz) between two starts. */
+  RCC_APB1ENR |= 1u << 1;                            /* timer 3 */
+  RCC_APB1RSTR |= 1u << 1;                           /* reset it: whatever the bootloader left is gone */
+  RCC_APB1RSTR &= ~(1u << 1);
+  TIM3_PSC = 0;
+  TIM3_ARR = 128 - 1;
+  TIM3_EGR = 1;                                      /* load the prescaler (before TRGO is chosen: no stray start) */
+  TIM3_CR2 = 2u << 4;                                /* TRGO = update */
+  ADC1_CR2 = 1u | (1u << 8) | (4u << 17) | (1u << 20);   /* on, DMA, started by timer 3 TRGO */
+  TIM3_CR1 = 1;
+#else
   ADC1_CR2 = 1u | (1u << 1) | (1u << 8) | (7u << 17) | (1u << 20);   /* on, continuous, DMA, software start */
   ADC1_CR2 |= 1u << 22;
+#endif
   delay_ms(3);
   uint32_t a = adc_wr(); delay_ms(1);
   return adc_wr() != a || DMA_CNDTR1 != NBUF;

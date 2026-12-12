@@ -11,7 +11,7 @@
  *   Battery  PC0 (ADC channel 10), half the battery voltage
  *   Flash    1 MB in two banks; the second bank (0x08080000) is free for us
  *
- * Rev.C (DT_FV2_REVC): GigaDevice Cortex-M3 (very likely a GD32F103VE) at 84 MHz, 512 KB flash,
+ * Rev.C (DT_FV2_REVC): GigaDevice Cortex-M3 (very likely a GD32F103VE) at 96 MHz, 512 KB flash,
  * 64 KB RAM, another screen (ID 008000). The Artery-only register bits must not be used there.
  *
  * NanoVNA-F V3 (DT_FV3): NEVER RUN ON A REAL UNIT. From the maker's stock firmware (App v0.6.0): the
@@ -95,12 +95,13 @@ int hw_clock_init(void) {
   RCC_CR |= 1u << 16;                           /* crystal on */
   if (wait_set(&RCC_CR, 1u << 17, 1u << 17, 3000000)) {
 #ifdef DT_FV2_REVC
-    /* 12 MHz x 7 = 84 MHz, APB1 /2, APB2 /1, ADC = APB2 /8 = 10.5 MHz */
-    RCC_CFGR = (5u << 18) | (1u << 16) | (4u << 8) | (3u << 14);
+    /* 12 MHz x 8 = 96 MHz, APB1 /2 (timers 96 MHz), APB2 /1, ADC = APB2 /8 = 12 MHz.
+       96 MHz so that USB can have 48 MHz (/2). The ADC is paced by timer 3, see rf.c */
+    RCC_CFGR = (6u << 18) | (1u << 16) | (4u << 8) | (3u << 14);
     RCC_CR |= 1u << 24;
     if (wait_set(&RCC_CR, 1u << 25, 1u << 25, 3000000)) {
       RCC_CFGR |= 2;
-      if (wait_set(&RCC_CFGR, 0xC, 8, 3000000)) { systick(84000000); return 1; }
+      if (wait_set(&RCC_CFGR, 0xC, 8, 3000000)) { systick(96000000); return 1; }
       RCC_CFGR &= ~3u;
     }
 #else
