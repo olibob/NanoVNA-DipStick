@@ -551,6 +551,7 @@ static void tm_tick(void) {
 static uint16_t unswap(uint16_t v) { return (uint16_t)((v >> 8) | (v << 8)); }
 static void lcd_bulk(int x, int y, int w, int h) {
 #ifdef DT_FV2_TIMING
+  (void)now_ms();                                          // keep the clock right: it must be read every 6.5 s (see input_poll)
   if (get_buttons() & ~last_button) tm_seen(TM_KEY);       // a key pressed while drawing (touch is too slow to read here)
 #endif
   if (y == 0) fill(0, 0, LCD_W, UI_Y0, unswap(spi_buffer[w - 1]));      // top right: the status bar's own colour
@@ -700,6 +701,9 @@ out:
 static void input_poll(void) {
   int rx, ry;
 #ifdef DT_FV2_TIMING
+  // now_ms() adds up a 16-bit timer, so it is right only if read at least every 6.5 s. Nothing in a sweep reads it,
+  // so read it here, once a sweep point (and in lcd_bulk, once a band): long sweeps and redraws are then timed right.
+  (void)now_ms();
   int b = get_buttons();
   if (b & ~last_button) tm_seen(TM_KEY);
   if (b != last_button) operation_requested |= OP_LEVER;
