@@ -420,13 +420,145 @@ static int adc_vbat_read(void) {
   return mv;
 }
 
+#ifdef DT_FV2_TIMING
+//------------------------------------------------------------------------------
+// Timing build (make TIMING=1; never released). The unit times itself with
+// now_ms() and shows the results in the bottom margin, under the DipStick screen.
+// Drawing that line is never inside a time it reports.
+//------------------------------------------------------------------------------
+#define TM_NONE 0xFFFFFFFFu
+#define TM_KEY 1
+#define TM_TAP 2
+#define TM_DMA_CNDTR REG(0x4002000C)        // the ADC's DMA channel (rf.c): transfers left before it starts over
+#ifdef DT_FV2_REVC
+#define TM_NBUF 1500u                       // NBUF in rf.c: transfers in one lap of adc_buf
+#else
+#define TM_NBUF 3000u
+#endif
+#define TM_IWDG_KR REG(0x40003000)
+static uint32_t tm_adc = TM_NONE;           // ADC samples counted in the last 1 s window
+static uint8_t tm_adc_bad;                  // the last window could not be trusted
+static uint32_t tm_sweep_ms = TM_NONE, tm_draw_ms = TM_NONE, tm_key_ms = TM_NONE, tm_tap_ms = TM_NONE;
+static uint32_t tm_draw_t0;                 // when the redraw under way began
+static uint32_t tm_in_t0 = TM_NONE;         // when the input now being handled was seen or understood
+static uint8_t tm_in_kind, tm_in_input, tm_in_armed;
+static uint8_t tm_line_stale = 1;           // a redraw painted over the margin
+static uint16_t tm_margin = C_BG;           // the colour of the bottom margin
+static int get_buttons(void);
+
+// First sight of a key press or a touch (kept if one is already waiting)
+static void tm_seen(int kind) {
+  if (tm_in_t0 == TM_NONE) { tm_in_t0 = now_ms(); tm_in_kind = (uint8_t)kind; }
+}
+// The firmware knows now what the input means: the middle key let go or held long, the finger lifted.
+// DipStick acts only then, so the time starts again here.
+static void tm_decided(int kind) {
+  if (!tm_in_armed) { tm_in_t0 = now_ms(); tm_in_kind = (uint8_t)kind; }
+}
+// Around dt_ui_input(): only a redraw that starts in there, while an input is handled, ends the input's time
+static void tm_input_begin(void) { tm_in_input = operation_requested != 0; }
+static void tm_input_end(void) {
+  tm_in_input = 0; tm_in_armed = 0;
+  // no redraw came of it, or the press was lost: no reading. A press not taken in yet (debounce) keeps its time.
+  if (!(tm_in_kind == TM_KEY && (get_buttons() & ~last_button))) tm_in_t0 = TM_NONE;
+}
+static void tm_draw_begin(void) {
+  tm_draw_t0 = now_ms();
+  if (tm_in_input && tm_in_t0 != TM_NONE) tm_in_armed = 1;
+}
+static void tm_draw_end(void) {
+  uint32_t t = now_ms();
+  tm_draw_ms = t - tm_draw_t0;
+  if (tm_in_armed) {
+    if (tm_in_kind == TM_KEY) tm_key_ms = t - tm_in_t0; else tm_tap_ms = t - tm_in_t0;
+    tm_in_armed = 0; tm_in_t0 = TM_NONE;
+  }
+  tm_line_stale = 1;
+}
+
+// ADC samples in one second. The DMA fills adc_buf over and over (circular mode: after TM_NBUF
+// transfers its counter reloads), and the ADC never stops, between sweep points included. With no
+// interrupts nothing counts the laps, so this loop does nothing else for one second but read the
+// counter and add up how far it moved since the last read. One lap takes 2 ms and the loop reads
+// it about every microsecond; if two reads are ever 2 ms apart (a lap could hide) the window is
+// thrown away. So no sample is missed or counted twice. The window runs from one step of now_ms()
+// to the step 1000 ms later, which puts the error under one sample in each 750,000.
+// Any key or touch stops it at once (the next window then comes as planned).
+static void tm_adc_measure(void) {
+  uint32_t t0 = now_ms(), tl;
+  while ((tl = now_ms()) == t0) {}
+  t0 = tl;
+  uint32_t last = TM_DMA_CNDTR, total = 0;
+  if (!last) last = TM_NBUF;
+  for (;;) {
+    uint32_t left = TM_DMA_CNDTR, t = now_ms();
+    if (!left) left = TM_NBUF;                // the same place as a fresh lap
+    if (left > TM_NBUF || t - tl > 1) { tm_adc_bad = 1; return; }
+    total += last >= left ? last - left : last + TM_NBUF - left;
+    last = left;
+    if (t == tl) continue;
+    tl = t;
+    if (t - t0 >= 1000) break;
+    TM_IWDG_KR = 0xAAAA;                      // as delay_ms() does
+    input_poll();
+    if (operation_requested) return;          // keep the last reading
+  }
+  tm_adc = total; tm_adc_bad = 0;
+}
+
+static char *tm_put(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
+static char *tm_val(char *p, const char *label, uint32_t v, const char *unit) {
+  p = tm_put(p, label);
+  p = v == TM_NONE ? tm_put(p, "-") : fmt_int(p, (int32_t)v);
+  return tm_put(p, unit);
+}
+// Two lines in the bottom margin: once a second, and again after each redraw (it paints the margin over)
+static void tm_line(void) {
+  static uint32_t next;
+  uint32_t t = now_ms();
+  if (!tm_line_stale && (int32_t)(t - next) < 0) return;
+  next = t + 1000; tm_line_stale = 0;
+  char a[48], b[72], *p;
+  p = tm_adc_bad ? tm_put(a, "ADC count lost") : tm_val(a, "ADC ", tm_adc, "/s");
+  tm_val(p, "   sweep ", tm_sweep_ms, " ms");
+  p = tm_val(b, "redraw ", tm_draw_ms, " ms");
+  p = tm_val(p, "   key ", tm_key_ms, " ms");
+  tm_val(p, "   touch ", tm_tap_ms, " ms");
+  uint16_t c = tm_margin;
+  int lum = ((c >> 11) & 31) * 2 * 299 + ((c >> 5) & 63) * 587 + (c & 31) * 2 * 114;   // 0 .. 63000
+  uint16_t fg = lum > 32000 ? C_BG : C_TEXT;
+  int y0 = (LCD_H + 720) / 2;                 // the margin under the UI
+  fill(0, y0, LCD_W, LCD_H - y0, c);
+  text(LCD_W / 2, y0 - 2, &dt_font_body, fg, c, 1, a);    // the font's ink starts 6 px down
+  text(LCD_W / 2, y0 + 16, &dt_font_body, fg, c, 1, b);
+}
+// After each turn of the main loop: a fresh ADC window every minute, then the line
+static void tm_tick(void) {
+  static uint32_t next_adc;
+  static uint8_t started;
+  if (!started || (int32_t)(now_ms() - next_adc) >= 0) {
+    started = 1;
+    tm_adc_measure();
+    next_adc = now_ms() + 60000;
+    tm_line_stale = 1;
+  }
+  tm_line();
+}
+#endif
+
 // The layout is 480 x 720 real pixels on a 480 x 800 panel: centred, the edge colours carried into the margins
 #define UI_Y0 ((LCD_H - 720) / 2)
 static uint16_t unswap(uint16_t v) { return (uint16_t)((v >> 8) | (v << 8)); }
 static void lcd_bulk(int x, int y, int w, int h) {
+#ifdef DT_FV2_TIMING
+  if (get_buttons() & ~last_button) tm_seen(TM_KEY);       // a key pressed while drawing (touch is too slow to read here)
+#endif
   if (y == 0) fill(0, 0, LCD_W, UI_Y0, unswap(spi_buffer[w - 1]));      // top right: the status bar's own colour
   lcd_blit_swapped(x, UI_Y0 + y, w, h, spi_buffer);
   if (y + h >= 720) fill(0, UI_Y0 + 720, LCD_W, LCD_H - UI_Y0 - 720, unswap(spi_buffer[w * h - 1]));
+#ifdef DT_FV2_TIMING
+  if (y + h >= 720) { tm_margin = unswap(spi_buffer[w * h - 1]); tm_draw_end(); }   // the last band: the redraw is done
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -456,8 +588,13 @@ static uint16_t btn_wait_release(void) {
   uint32_t t0 = now_ms();
   for (;;) {
     chThdSleepMilliseconds(5);
+#ifdef DT_FV2_TIMING
+    if (!(get_buttons() & BUTTON_PUSH)) { last_button &= (uint16_t)~BUTTON_PUSH; last_button_down_ticks = now_ms(); tm_decided(TM_KEY); return EVT_BUTTON_SINGLE_CLICK; }
+    if (now_ms() - t0 >= KEY_LONG_MS) { tm_decided(TM_KEY); return EVT_BUTTON_DOWN_LONG; }
+#else
     if (!(get_buttons() & BUTTON_PUSH)) { last_button &= (uint16_t)~BUTTON_PUSH; last_button_down_ticks = now_ms(); return EVT_BUTTON_SINGLE_CLICK; }
     if (now_ms() - t0 >= KEY_LONG_MS) return EVT_BUTTON_DOWN_LONG;
+#endif
   }
 }
 
@@ -488,7 +625,11 @@ static int touch_check(void) {
     touch_down = 1;
     return EVT_TOUCH_PRESSED;
   }
+#ifdef DT_FV2_TIMING
+  if (!now && touch_down) { touch_down = 0; tm_decided(TM_TAP); return EVT_TOUCH_RELEASED; }
+#else
   if (!now && touch_down) { touch_down = 0; return EVT_TOUCH_RELEASED; }
+#endif
   return now ? EVT_TOUCH_DOWN : EVT_TOUCH_NONE;
 }
 // DipStick wants the position on the H4's landscape grid and turns it upright itself
@@ -558,8 +699,15 @@ out:
 
 static void input_poll(void) {
   int rx, ry;
+#ifdef DT_FV2_TIMING
+  int b = get_buttons();
+  if (b & ~last_button) tm_seen(TM_KEY);
+  if (b != last_button) operation_requested |= OP_LEVER;
+  if (config.touch_ok && touch_raw(&rx, &ry)) { operation_requested |= OP_TOUCH; if (!touch_down) tm_seen(TM_TAP); }
+#else
   if (get_buttons() != last_button) operation_requested |= OP_LEVER;
   if (config.touch_ok && touch_raw(&rx, &ry)) operation_requested |= OP_TOUCH;
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -569,6 +717,10 @@ bool dt_ui_active(void);
 bool dt_ui_draw(uint16_t redraw);
 void dt_ui_start(void);
 void dt_ui_enter(void);
+#ifdef DT_FV2_TIMING
+// dt_render() starts with this call, and nothing else in dt_ui.c makes it: it marks the start of a redraw
+#define dt_gfx_set_memory(m, n) (tm_draw_begin(), dt_gfx_set_memory(m, n))
+#endif
 #include "../vna_modules/dt_analyzer.c"
 #include "../vna_modules/dt_ui.c"
 #include "callsign.c"
@@ -645,12 +797,25 @@ int main(void) {
   dt_ui_start();
   redraw_request = REDRAW_ALL;
   for (;;) {
+#ifdef DT_FV2_TIMING
+    uint32_t tm_s0 = now_ms();
+    bool completed = sweep(true);
+    if (completed) tm_sweep_ms = now_ms() - tm_s0;   // a whole sweep, not one cut short by a key
+    input_poll();
+    tm_input_begin();
+    dt_ui_input();
+    tm_input_end();
+#else
     bool completed = sweep(true);
     input_poll();
     dt_ui_input();
+#endif
     operation_requested = OP_NONE;
     if (completed) redraw_request |= REDRAW_PLOT;
     redraw_request |= REDRAW_BATTERY;
     if (dt_ui_draw(redraw_request)) redraw_request = 0;
+#ifdef DT_FV2_TIMING
+    tm_tick();
+#endif
   }
 }

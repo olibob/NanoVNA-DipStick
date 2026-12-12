@@ -2,6 +2,7 @@
 #   make            -> build/NanoVNA-FV2_DipStick-$(VERSION).bin         (Rev.D)
 #   make REVC=1     -> build/NanoVNA-FV2-RevC_DipStick-$(VERSION).bin    (Rev.C)
 #   make V3=1       -> build/NanoVNA-FV3_DipStick-$(V3VERSION).bin        (NanoVNA-F V3: has run on one real unit so far)
+#   add TIMING=1    -> the same name ending in -TIMING: a test build that times itself on screen (never release it)
 # To install: rename the file to update.bin, power on holding the middle key, copy it to the drive
 # that appears, power off and on. (The unit's bootloader only looks for a file called update.bin.)
 CC      = arm-none-eabi-gcc
@@ -28,6 +29,10 @@ DEFS   += -DDT_FV3
 LD      = link_v3.ld
 RF      = rf_v3.c
 OUT     = build/NanoVNA-FV3_DipStick-$(V3VERSION)
+endif
+ifeq ($(TIMING),1)
+DEFS   += -DDT_FV2_TIMING
+OUT    := $(OUT)-TIMING
 endif
 
 all: $(OUT).bin
