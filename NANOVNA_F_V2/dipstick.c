@@ -483,7 +483,7 @@ static void tm_draw_end(void) {
 // it about every microsecond; if two reads are ever 2 ms apart (a lap could hide) the window is
 // thrown away. So no sample is missed or counted twice. The window runs from one step of now_ms()
 // to the step 1000 ms later, which puts the error under one sample in each 750,000.
-// Any key or touch stops it at once (the next window then comes as planned).
+// It runs once, at start-up. Any key or touch stops it at once; it then starts again on the next turn of the main loop.
 static void tm_adc_measure(void) {
   uint32_t t0 = now_ms(), tl;
   while ((tl = now_ms()) == t0) {}
@@ -532,14 +532,10 @@ static void tm_line(void) {
   text(LCD_W / 2, y0 - 2, &dt_font_body, fg, c, 1, a);    // the font's ink starts 6 px down
   text(LCD_W / 2, y0 + 16, &dt_font_body, fg, c, 1, b);
 }
-// After each turn of the main loop: a fresh ADC window every minute, then the line
+// After each turn of the main loop: the ADC window until one has finished (start-up only), then the line
 static void tm_tick(void) {
-  static uint32_t next_adc;
-  static uint8_t started;
-  if (!started || (int32_t)(now_ms() - next_adc) >= 0) {
-    started = 1;
+  if (tm_adc == TM_NONE && !tm_adc_bad) {
     tm_adc_measure();
-    next_adc = now_ms() + 60000;
     tm_line_stale = 1;
   }
   tm_line();
