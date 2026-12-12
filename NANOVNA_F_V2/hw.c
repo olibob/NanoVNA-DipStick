@@ -13,6 +13,11 @@
  *
  * Rev.C (DT_FV2_REVC): GigaDevice Cortex-M3 (very likely a GD32F103VE) at 96 MHz, 512 KB flash,
  * 64 KB RAM, another screen (ID 008000). The Artery-only register bits must not be used there.
+ * USB (Rev.C): D+ (PA12) is pulled up on the board whenever the unit runs, so there is no pin to
+ * switch it; a computer sees a device as soon as the cable goes in. The stock firmware does nothing
+ * to connect, and a test build read D+ high with the cable out. The bootloader leaves the USB
+ * clock off and PA12 a floating input, with or without a cable in. Unplugging the cable has
+ * restarted the unit once.
  *
  * NanoVNA-F V3 (DT_FV3): NEVER RUN ON A REAL UNIT. From the maker's stock firmware (App v0.6.0): the
  * same processor family, clock, screen bus, panels, keys, touch pins and battery pin as the F V2.
