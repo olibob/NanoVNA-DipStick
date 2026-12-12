@@ -6,3 +6,9 @@
 void usb_init(void);   /* needs the 96 MHz clock (USB at 48 MHz) and time_init(); turns interrupts on */
 void usb_poll(void);   /* call often: at least every few ms. Does nothing before usb_init() */
 void usb_irq(void);    /* the USB interrupt handler (startup.c) */
+
+/* The command reader (shell.c). usb_poll() passes it a received byte only while the send buffer
+   has SHELL_ROOM bytes free: more than the longest reply to one byte (tools/sim/shell_test.c checks) */
+#define SHELL_ROOM 64
+void shell_char(uint8_t c);
+void shell_out(const char *s, uint32_t n);   /* usb.c: queue for sending */

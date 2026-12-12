@@ -731,6 +731,9 @@ void dt_ui_enter(void);
 #include "../vna_modules/dt_analyzer.c"
 #include "../vna_modules/dt_ui.c"
 #include "callsign.c"
+#ifdef DT_FV2_REVC
+#include "shell.c"                          // the USB command reader: after dt_ui.c, for DT_FV2_VERSION
+#endif
 
 static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector * 512u, buf, 512); }
 

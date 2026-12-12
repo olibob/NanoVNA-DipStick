@@ -42,7 +42,7 @@ OUT    := $(OUT)-TIMING
 endif
 
 all: $(OUT).bin
-$(OUT).elf: $(SRCS) callsign.c hw.h rf.h $(if $(USBSRCS),usb.h tusb_config.h stm32f1xx.h) otm8009a_init.h lcd_panels.h $(LD) ../vna_modules/dt_ui.c ../vna_modules/dt_analyzer.c
+$(OUT).elf: $(SRCS) callsign.c hw.h rf.h $(if $(USBSRCS),usb.h shell.c tusb_config.h stm32f1xx.h) otm8009a_init.h lcd_panels.h $(LD) ../vna_modules/dt_ui.c ../vna_modules/dt_analyzer.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) -lm
 $(OUT).bin: $(OUT).elf

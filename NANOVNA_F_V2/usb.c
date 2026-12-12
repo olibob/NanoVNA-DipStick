@@ -1,6 +1,6 @@
 /*
- * DipStick for NanoVNA-F V2 Rev.C: USB serial port on TinyUSB. For now it only echoes what it
- * receives. GPL v3 or later, like DipStick.
+ * DipStick for NanoVNA-F V2 Rev.C: USB serial port on TinyUSB. What it receives goes to the command
+ * reader (shell.c). GPL v3 or later, like DipStick.
  *
  * The USB interrupt (the only interrupt DipStick uses) just reads the USB block's flags and
  * queues events: a few microseconds. Everything else, answering requests and moving data, runs
@@ -47,20 +47,24 @@ void usb_init(void) {
 /* Interrupts 19 and 20 (startup.c). 19 only comes for kinds of transfer not used here */
 void usb_irq(void) { tud_int_handler(0); }
 
-static void echo(void) {
-  uint8_t b[64];
-  uint32_t n = tud_cdc_write_available();
-  if (n > sizeof b) n = sizeof b;
-  if (!n || !tud_cdc_available()) return;
-  n = tud_cdc_read(b, n);
-  if (n) { tud_cdc_write(b, n); tud_cdc_write_flush(); }
+void shell_out(const char *s, uint32_t n) { tud_cdc_write(s, n); }
+
+/* Read a byte only when its reply surely fits, so nothing waits on the computer. If the computer
+   stops reading, the send buffer stays full and what it sends next waits on its side. */
+static void shell_poll(void) {
+  for (int k = 0; k < 64 && tud_cdc_available() && tud_cdc_write_available() >= SHELL_ROOM; k++) {
+    int32_t c = tud_cdc_read_char();
+    if (c < 0) break;
+    shell_char((uint8_t)c);
+  }
+  tud_cdc_write_flush();
 }
 
 void usb_poll(void) {
   if (!usb_on || usb_busy) return;
   usb_busy = 1;
   tud_task();                                        /* act on what the interrupt queued */
-  echo();
+  shell_poll();
   usb_busy = 0;
 }
 

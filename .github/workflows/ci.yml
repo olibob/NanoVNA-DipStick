@@ -84,6 +84,13 @@ jobs:
           ./storage_test
           ./storage_test_h4
 
+      - name: Run the F V2 USB command reader test
+        working-directory: tools/sim
+        run: |
+          gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I../../NANOVNA_F_V2 -o shell_test shell_test.c
+          ./shell_test | tee shell_test.log
+          grep -q "ALL PASSED" shell_test.log
+
       - name: Build DipStick Lite (NanoVNA-H)
         run: |
           cp build/H4.bin H4.bin
