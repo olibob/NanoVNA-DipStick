@@ -23,6 +23,11 @@
 #include "hw.h"
 #include "rf.h"
 #include "dt_gfx.h"
+#ifdef DT_FV2_REVC
+#include "usb.h"
+#else
+static inline void usb_poll(void) {}
+#endif
 
 //------------------------------------------------------------------------------
 // The NanoVNA-D names DipStick is written against
@@ -219,7 +224,7 @@ static systime_t chVTGetSystemTimeX(void) { return now_ms(); }
 static void chThdSleepMilliseconds(int ms) {
   uint32_t t = now_ms();
   // the turn count is a backstop (about twice as long), so a stopped timer could never hang the unit
-  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) spin(200);
+  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) { usb_poll(); spin(200); }
 }
 
 //------------------------------------------------------------------------------
@@ -550,6 +555,7 @@ static void lcd_bulk(int x, int y, int w, int h) {
   (void)now_ms();                                          // keep the clock right: it must be read every 6.5 s (see input_poll)
   if (get_buttons() & ~last_button) tm_seen(TM_KEY);       // a key pressed while drawing (touch is too slow to read here)
 #endif
+  usb_poll();                                              // once a band (a few ms): USB keeps going during a redraw
   if (y == 0) fill(0, 0, LCD_W, UI_Y0, unswap(spi_buffer[w - 1]));      // top right: the status bar's own colour
   lcd_blit_swapped(x, UI_Y0 + y, w, h, spi_buffer);
   if (y + h >= 720) fill(0, UI_Y0 + 720, LCD_W, LCD_H - UI_Y0 - 720, unswap(spi_buffer[w * h - 1]));
@@ -696,6 +702,7 @@ out:
 
 static void input_poll(void) {
   int rx, ry;
+  usb_poll();                                              // once a sweep point
 #ifdef DT_FV2_TIMING
   // now_ms() adds up a 16-bit timer, so it is right only if read at least every 6.5 s. Nothing in a sweep reads it,
   // so read it here, once a sweep point (and in lcd_bulk, once a band): long sweeps and redraws are then timed right.
@@ -745,10 +752,14 @@ static void stop(const char *a, const char *b) {
 #ifdef DT_FV2_REVC
 // The processor hit a fault (startup.c comes here on a fresh stack): show where, to be photographed
 __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
-  char b[32] = "at ", *p = b + 3;
+  char b[48] = "at ", *p = b + 3;
+  uint32_t exc;
+  __asm volatile ("mrs %0, ipsr" : "=r" (exc));             // which exception: 3 = fault, 15 = SysTick, 16 + n = interrupt n
   if ((uint32_t)frame >= 0x20000000u && (uint32_t)frame <= 0x2000FFE0u) p = fmt_hex(p, frame[6], 8);
   memcpy(p, "  cause ", 8);
-  fmt_hex(p + 8, REG(0xE000ED28), 8);
+  p = fmt_hex(p + 8, REG(0xE000ED28), 8);
+  memcpy(p, "  exc ", 6);
+  fmt_int(p + 6, (int32_t)(exc & 0x1FF));
   stop("DipStick crashed", b);
   for (;;) {}
 }
@@ -764,6 +775,9 @@ int main(void) {
   lcd_init();
   dt_fv2_set_lcd(lcd_id);
   time_init();
+#ifdef DT_FV2_REVC
+  if (xtal) usb_init();                     // the internal-oscillator fallback can't make USB's 48 MHz
+#endif
   bat_init();
   touch_init();
   fill(0, 0, LCD_W, LCD_H, C_BG);
@@ -811,6 +825,7 @@ int main(void) {
     dt_ui_input();
 #endif
     operation_requested = OP_NONE;
+    usb_poll();
     if (completed) redraw_request |= REDRAW_PLOT;
     redraw_request |= REDRAW_BATTERY;
     if (dt_ui_draw(redraw_request)) redraw_request = 0;

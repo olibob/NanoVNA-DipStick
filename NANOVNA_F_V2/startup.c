@@ -2,6 +2,9 @@
 extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
 int main(void);
 #ifdef DT_FV2_REVC
+void usb_irq(void);
+#endif
+#ifdef DT_FV2_REVC
 #define Reset_Handler start_c   /* the stack is set first, whatever the bootloader left */
 __attribute__((used))
 #endif
@@ -26,5 +29,11 @@ void Default_Handler(void) { for (;;) {} }
 __attribute__((section(".isr_vector"), used))
 const void *const vectors[16 + 60] = {
   &_estack, (void *)Reset_Handler,
+#ifdef DT_FV2_REVC
+  [2 ... 16 + 18] = (void *)Default_Handler,
+  [16 + 19] = (void *)usb_irq, [16 + 20] = (void *)usb_irq,   /* USB high and low priority */
+  [16 + 21 ... 75] = (void *)Default_Handler,
+#else
   [2 ... 75] = (void *)Default_Handler,
+#endif
 };

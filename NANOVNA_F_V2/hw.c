@@ -16,8 +16,9 @@
  * USB (Rev.C): D+ (PA12) is pulled up on the board whenever the unit runs, so there is no pin to
  * switch it; a computer sees a device as soon as the cable goes in. The stock firmware does nothing
  * to connect, and a test build read D+ high with the cable out. The bootloader leaves the USB
- * clock off and PA12 a floating input, with or without a cable in. Unplugging the cable has
- * restarted the unit once.
+ * clock off and PA12 a floating input, with or without a cable in. Unplugging the cable restarts
+ * the unit (the stock firmware's too): the board's power path, nothing to do with the firmware.
+ * USB serial port: usb.c, polled from delay_ms() and the main loop.
  *
  * NanoVNA-F V3 (DT_FV3): NEVER RUN ON A REAL UNIT. From the maker's stock firmware (App v0.6.0): the
  * same processor family, clock, screen bus, panels, keys, touch pins and battery pin as the F V2.
@@ -27,6 +28,9 @@
  */
 #include <string.h>
 #include "hw.h"
+#ifdef DT_FV2_REVC
+#include "usb.h"
+#endif
 #ifndef DT_FV2_REVC
 #include "otm8009a_init.h"
 #include "lcd_panels.h"
@@ -55,6 +59,9 @@ uint32_t cpu_hz = 8000000;
 void delay_ms(uint32_t ms) {
   while (ms--) {                      /* SysTick wraps once per millisecond; poll its flag */
     SYST_CVR = 0;
+#ifdef DT_FV2_REVC
+    usb_poll();                       /* once a millisecond; the SysTick flag stays set if it takes longer */
+#endif
     while (!(SYST_CSR & (1u << 16))) {}
     IWDG_KR = 0xAAAA;                 /* feed the watchdog in case the bootloader started it */
   }
@@ -101,8 +108,9 @@ int hw_clock_init(void) {
   if (wait_set(&RCC_CR, 1u << 17, 1u << 17, 3000000)) {
 #ifdef DT_FV2_REVC
     /* 12 MHz x 8 = 96 MHz, APB1 /2 (timers 96 MHz), APB2 /1, ADC = APB2 /8 = 12 MHz.
-       96 MHz so that USB can have 48 MHz (/2). The ADC is paced by timer 3, see rf.c */
-    RCC_CFGR = (6u << 18) | (1u << 16) | (4u << 8) | (3u << 14);
+       96 MHz so that USB can have 48 MHz: USB = PLL /2 (bits 23:22 = 3, set before the USB clock goes on).
+       The ADC is paced by timer 3, see rf.c */
+    RCC_CFGR = (3u << 22) | (6u << 18) | (1u << 16) | (4u << 8) | (3u << 14);
     RCC_CR |= 1u << 24;
     if (wait_set(&RCC_CR, 1u << 25, 1u << 25, 3000000)) {
       RCC_CFGR |= 2;
