@@ -18,3 +18,6 @@
 #define CFG_TUD_CDC_RX_BUFSIZE  64
 #define CFG_TUD_CDC_TX_BUFSIZE  256
 #define CFG_TUD_CDC_EP_BUFSIZE  64
+/* Never overwrite unsent bytes. By default TinyUSB does when the computer has not set DTR, which
+   loses most of a screen capture; shell_send() gives up after a second without progress instead. */
+#define CFG_TUD_CDC_TX_OVERWRITABLE_IF_NOT_CONNECTED 0

@@ -432,6 +432,43 @@ static void fv2_cal(int range) {
   dt_go(V_CAL_SETUP, range); dt_select();
   attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
 }
+// The Rev.C USB command reader's capture: what it streams must be the screen just drawn, framed
+// as vnamirror.com reads it, and the panel (fb) must not change
+#include "../../NANOVNA_F_V2/usb.h"
+static uint8_t cap_buf[800 * 480 * 2 + 64];
+static uint32_t cap_n;
+void shell_out(const char *s, uint32_t n) { if (cap_n + n <= sizeof cap_buf) { memcpy(cap_buf + cap_n, s, n); cap_n += n; } }
+int shell_send(const void *p, uint32_t n) { shell_out(p, n); return 1; }
+#include "../../NANOVNA_F_V2/shell.c"
+static uint8_t cap_fb[SIM_DH][SIM_DW][3];
+static int cap_white;                       // white pixels seen in all captures
+static void cap_check(const char *name) {
+  char what[96];
+  memcpy(cap_fb, fb, sizeof fb);
+  cap_n = 0;
+  for (const char *c = "capture\r"; *c; c++) shell_char((uint8_t)*c);
+  int echo = cap_n == 9 && !memcmp(cap_buf, "capture\r\n", 9) && shell_capture_due();
+  cap_n = 0; shell_capture();
+  int framed = cap_n == 768000 + 4 && !memcmp(cap_buf + 768000, "ch> ", 4);
+  int same = framed, white = 0;                        // each UI row as drawn; margins in the edge colours (as lcd_bulk paints them)
+  for (int y = 0; y < 800 && same; y++)
+    for (int x = 0; x < SIM_DW && same; x++) {
+      const uint8_t *b = cap_buf + (y * 480 + x) * 2;
+      uint16_t v = (uint16_t)(b[0] << 8 | b[1]);                              // big-endian
+      const uint8_t *f = y < 40 ? fb[0][SIM_DW - 1] : y < 760 ? fb[y - 40][x] : fb[SIM_DH - 1][SIM_DW - 1];
+      uint16_t w = sh_no_ff((uint16_t)((f[0] * 31 + 127) / 255 << 11 | (f[1] * 63 + 127) / 255 << 5 | (f[2] * 31 + 127) / 255));
+      same = v == w;                        // as drawn, with 0xFF bytes sent as 0xFE
+      if (!same) printf("  pixel %d,%d is %04x, want %04x\n", x, y, v, w);
+      if (f[0] == 255 && f[1] == 255 && f[2] == 255) white++;
+    }
+  int no_ff = framed && !memchr(cap_buf, 0xFF, 768000);
+  snprintf(what, sizeof what, "capture of %s: echo, 768000 bytes as drawn, prompt; screen untouched", name);
+  expect(what, echo && same && !memcmp(cap_fb, fb, sizeof fb) && !shell_capture_due());
+  snprintf(what, sizeof what, "capture of %s: no 0xFF byte (%d white pixels)", name, white);
+  expect(what, no_ff);
+  cap_white += white;
+}
+
 // callsign.txt: a small FAT drive in memory (made-up call sign)
 #include "callsign.c"
 static uint8_t cs_disk[64 * 512], cs_sec[512];
@@ -499,7 +536,7 @@ static int dt_sim_fv2(void) {
   expect("no starter calibrations: every slot empty", !slot_used[0] && !slot_used[1] && !slot_used[2] && !slot_used[3] && !slot_used[4]);
   expect_view(V_MENU, M_CAL);
   dt_build_model(); expect("Calibrate says START HERE", !strcmp(M.items[M_CAL].value, "START HERE"));
-  snap("fv2_menu_first_run");
+  snap("fv2_menu_first_run"); cap_check("fv2_menu_first_run");
 
   printf("Calibrate\n");
   dt_go(V_CAL_SETUP, 0); dt_build_model();
@@ -531,7 +568,7 @@ static int dt_sim_fv2(void) {
   snap("fv2_bands_hf");
   push(); expect_view(V_CHECK, -1); loop_once(); dt_build_model();
   expect("20m: dip near 14.050 MHz, SWR 1.20", dt_band == 5 && fabs((double)M.f_dip - 14.05e6) < 5e3 && fabs(M.swr - 1.20f) < 0.02f);
-  snap("fv2_check_20m");
+  snap("fv2_check_20m"); cap_check("fv2_check_20m");
   tap(40, 8); expect_view(V_HELP, -1); snap("fv2_help_check"); key(0); expect_view(V_CHECK, -1);
   push(); dt_build_model(); expect("middle key steps MODE", U.view == V_CHECK && dt_mode == DT_MODE_CW);
   loop_once(); snap("fv2_check_mode_cw");
@@ -571,7 +608,7 @@ static int dt_sim_fv2(void) {
 
   printf("Charts\n");
   dt_select_band(5); dt_band = 5;
-  dt_go(V_MENU, M_SWR); push(); expect_view(V_CHART, -1); loop_once(); snap("fv2_chart_swr");
+  dt_go(V_MENU, M_SWR); push(); expect_view(V_CHART, -1); loop_once(); snap("fv2_chart_swr"); cap_check("fv2_chart_swr");
   push(); loop_once(); snap("fv2_chart_smith");
   key(1); loop_once(); snap("fv2_chart_rx");
 
@@ -603,7 +640,7 @@ static int dt_sim_fv2(void) {
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
     expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
-  snap("fv2_settings");
+  snap("fv2_settings"); cap_check("fv2_settings");
   dt_go(V_ABOUT, 0); dt_build_model();
 #ifdef DT_FV2_REVC
   expect("About names the F V2 revision", strstr(M.version, "Rev.C") != NULL);
@@ -626,7 +663,8 @@ static int dt_sim_fv2(void) {
   expect("too high a frequency: the message does not name the H4", U.view == V_KEYPAD && U.kp_err && !strstr(U.kp_err, "H4"));
   key(0);
   snap("fv2_about");
-  dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
+  dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu"); cap_check("fv2_menu");
+  expect("captures above had white (0xFFFF) to map", cap_white > 0);
   fv2_callsign();
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);

@@ -12,3 +12,6 @@ void usb_irq(void);    /* the USB interrupt handler (startup.c) */
 #define SHELL_ROOM 64
 void shell_char(uint8_t c);
 void shell_out(const char *s, uint32_t n);   /* usb.c: queue for sending */
+int shell_send(const void *p, uint32_t n);   /* usb.c: queue, waiting for room; 0 if it had to give up */
+int shell_capture_due(void);                 /* a capture was typed: no more input until it is sent */
+void shell_capture(void);                    /* send it: from the main loop only (it uses spi_buffer) */

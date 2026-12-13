@@ -444,6 +444,9 @@ static int adc_vbat_read(void) {
 static uint32_t tm_adc = TM_NONE;           // ADC samples counted in the last 1 s window
 static uint8_t tm_adc_bad;                  // the last window could not be trusted
 static uint32_t tm_sweep_ms = TM_NONE, tm_draw_ms = TM_NONE, tm_key_ms = TM_NONE, tm_tap_ms = TM_NONE;
+#ifdef DT_FV2_REVC
+static uint32_t tm_capture_ms = TM_NONE;    // the last USB capture, rendering and sending
+#endif
 static uint32_t tm_draw_t0;                 // when the redraw under way began
 static uint32_t tm_in_t0 = TM_NONE;         // when the input now being handled was seen or understood
 static uint8_t tm_in_kind, tm_in_input, tm_in_armed;
@@ -523,9 +526,16 @@ static void tm_line(void) {
   uint32_t t = now_ms();
   if (!tm_line_stale && (int32_t)(t - next) < 0) return;
   next = t + 1000; tm_line_stale = 0;
+#ifdef DT_FV2_REVC
+  char a[72], b[72], *p;
+  p = tm_adc_bad ? tm_put(a, "ADC count lost") : tm_val(a, "ADC ", tm_adc, "/s");
+  p = tm_val(p, "   sweep ", tm_sweep_ms, " ms");
+  tm_val(p, "   capture ", tm_capture_ms, " ms");
+#else
   char a[48], b[72], *p;
   p = tm_adc_bad ? tm_put(a, "ADC count lost") : tm_val(a, "ADC ", tm_adc, "/s");
   tm_val(p, "   sweep ", tm_sweep_ms, " ms");
+#endif
   p = tm_val(b, "redraw ", tm_draw_ms, " ms");
   p = tm_val(p, "   key ", tm_key_ms, " ms");
   tm_val(p, "   touch ", tm_tap_ms, " ms");
@@ -832,6 +842,19 @@ int main(void) {
     if (completed) redraw_request |= REDRAW_PLOT;
     redraw_request |= REDRAW_BATTERY;
     if (dt_ui_draw(redraw_request)) redraw_request = 0;
+#ifdef DT_FV2_REVC
+    // A capture typed on the USB port is sent here, between turns, never from the delays inside a sweep
+    // or a redraw: it draws the finished display list again into spi_buffer (shell.c)
+    if (shell_capture_due()) {
+#ifdef DT_FV2_TIMING
+      uint32_t tm_c0 = now_ms();
+      shell_capture();
+      tm_capture_ms = now_ms() - tm_c0; tm_line_stale = 1;
+#else
+      shell_capture();
+#endif
+    }
+#endif
 #ifdef DT_FV2_TIMING
     tm_tick();
 #endif
